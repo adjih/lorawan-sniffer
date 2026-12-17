@@ -1,0 +1,13 @@
+# systemd user unit: copy to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now lorawan-sniffer
+[Unit]
+Description=LoRaWAN sniffer (RTL-SDR)
+
+[Service]
+WorkingDirectory=%h/lorawan-sniffer
+ExecStart=/usr/bin/python3 -m sniffer.server --retain-hours 168
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
