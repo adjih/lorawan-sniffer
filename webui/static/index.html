@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LoRa Lab · Radio monitor</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="timeline.js"></script>
+  <script defer src="chart.js"></script>
+  <script defer src="demo.js"></script>
+  <script defer src="monitor.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="wave" viewBox="0 0 24 24"><path d="M2 12h3l3-9 5 18 3-13 3 4h3"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="m6 4 13 8-13 8Z" fill="currentColor"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4.1 2.8c-1 .4-1.1 1-1.1 1.7m0 3h.01"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="m6 10 6-6 6 6m-6-6v16"/></symbol>
+    <symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></symbol>
+    <symbol id="join" viewBox="0 0 24 24"><path d="M12 3 3 12l9 9 9-9Z"/></symbol>
+    <symbol id="damaged" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M2 12h2m16 0h2M12 2v2m0 16v2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5 11-11"/></symbol>
+    <symbol id="list" viewBox="0 0 24 24"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></symbol>
+    <symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M10 10h4v4h-4z"/></symbol>
+  </svg>
+  <header>
+    <div class="bar">
+      <div class="brand">
+        <svg viewBox="0 0 36 36" aria-hidden="true"><path d="M5 15v6M11.5 9v18M18 3v30M24.5 9v18M31 15v6"/></svg>
+        <h1>LoRa<span> Lab</span></h1>
+      </div>
+      <span class="band">EU868</span>
+      <div class="grow"></div>
+      <a id="sample" hidden>Sample data</a>
+      <span id="radio" class="health">Sniffer</span>
+      <span id="gateway" class="health">TTN gateway</span>
+      <time id="clock"></time>
+      <button id="guide" title="How to use the monitor" aria-label="How to use the monitor"><svg><use href="#help"/></svg></button>
+    </div>
+  </header>
+  <main>
+    <div id="notice" hidden role="status"><span></span><a href="?demo">View sample data</a></div>
+    <section class="panel waterfall">
+      <div class="toolbar">
+        <h2><svg><use href="#wave"/></svg>Waterfall</h2>
+        <span id="state" class="live">Live</span>
+        <div class="grow"></div>
+        <div class="compact-control">
+          <button role="switch" aria-checked="false" id="compact" title="Skip gaps between matching packets in the older part of the view"><i></i>Compact history</button>
+          <label class="select" id="splitBox" hidden>
+            <select id="split" aria-label="Width of compact history"><option value=".25">25%</option><option value=".5" selected>50%</option><option value=".75">75%</option></select>
+            <svg><use href="#down"/></svg>
+          </label>
+        </div>
+        <div id="zoom" role="group" aria-label="Time scale">
+          <button data-span="10">10s</button><button data-span="30" aria-pressed="true">30s</button><button data-span="60">1m</button><button data-span="120">2m</button>
+        </div>
+        <button id="follow" class="outline"><svg><use href="#pause"/></svg>Pause</button>
+      </div>
+      <div class="plot">
+        <canvas id="waterfall" tabindex="0" aria-label="Radio power by time and frequency. Drag to pan, use left and right arrows to step through time, or select a packet in the table."></canvas>
+        <div id="tip" hidden></div>
+      </div>
+      <div class="navigation">
+        <span>−5m</span>
+        <canvas id="overview" tabindex="0" role="slider" aria-label="History position" aria-valuemin="-300" aria-valuemax="0" aria-valuenow="0"></canvas>
+        <button id="now" title="Jump to the latest transmission">Now</button>
+      </div>
+      <div class="legend">
+        <span class="up"><svg><use href="#arrow"/></svg>Uplink</span>
+        <span class="down"><svg><use href="#arrow"/></svg>Downlink</span>
+        <span class="join"><svg><use href="#join"/></svg>Join</span>
+        <span class="damaged"><svg><use href="#damaged"/></svg>Failed</span>
+        <div class="grow"></div>
+        <div class="power"><span id="weak"></span><i></i><span id="strong"></span></div>
+        <label class="brightness" title="Adjust waterfall contrast"><svg><use href="#sun"/></svg><input id="contrast" type="range" min="-12" max="12" value="0" aria-label="Waterfall contrast"></label>
+      </div>
+    </section>
+    <div class="lower">
+      <section class="panel packets">
+        <div class="toolbar">
+          <h2><svg><use href="#list"/></svg>Packets <span id="count"></span></h2>
+          <div class="grow"></div>
+          <div class="filters">
+            <label id="filterBox">
+              <svg><use href="#search"/></svg>
+              <input id="filter" type="search" placeholder="Board, DevEUI or DevAddr" aria-label="Filter by board, DevEUI or DevAddr" autocomplete="off" spellcheck="false">
+              <button id="clear" hidden title="Clear board filter" aria-label="Clear board filter"><svg><use href="#damaged"/></svg></button>
+            </label>
+            <div id="suggestions" hidden></div>
+          </div>
+          <label class="select">
+            <select id="type" aria-label="Packet type">
+              <option value="">All types</option><option value="up">Uplink</option><option value="down">Downlink</option><option value="join">Join</option><option value="damaged">Failed</option>
+            </select>
+            <svg><use href="#down"/></svg>
+          </label>
+        </div>
+        <div id="scroll">
+          <table>
+            <thead><tr><th>Time <small>UTC</small></th><th>Board</th><th>Type</th><th>MHz</th><th>SF</th><th>Airtime</th><th>SNR</th><th title="Matched TTN gateway report">TTN</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <div id="empty" hidden><span></span><button>Clear filters</button></div>
+        </div>
+      </section>
+      <section class="panel details">
+        <div class="toolbar">
+          <h2><svg><use href="#chip"/></svg>Packet details</h2>
+          <div class="grow"></div>
+          <button id="locate" title="Center this packet on the waterfall" disabled><svg><use href="#target"/></svg>Locate</button>
+        </div>
+        <div id="details"></div>
+      </section>
+    </div>
+  </main>
+  <dialog id="helpDialog">
+    <form method="dialog"><h2>Using the radio monitor</h2><button aria-label="Close"><svg><use href="#damaged"/></svg></button></form>
+    <h3>Follow a transmission</h3>
+    <p>Time moves from left to right. Higher frequencies are at the top. Warmer colors indicate stronger signals. Outlines appear after decoding. Very short packets have a minimum click width.</p>
+    <p>Click a trace or table row to pause and inspect it. Drag the waterfall, scroll over it, or move the highlighted window on the five-minute strip. Use the arrow keys to step, Space to pause or resume, and Now to return to the newest data.</p>
+    <h3>Find your board</h3>
+    <p>Search by course board name, DevEUI for joins, or DevAddr for data. Pairing in the course roster links the two. Filters narrow the list and outlines. The radio background always shows the measured signal, including simultaneous transmissions.</p>
+    <h3>Skip quiet periods</h3>
+    <p>Compact history keeps a short margin around earlier matches. Dashed cuts label skipped time. The right side stays on a continuous time scale. Gray gaps indicate unavailable samples.</p>
+    <h3>Read the results</h3>
+    <p>TTN shows whether the configured gateway reported the uplink. The sniffer cannot see RX2 at 869.525 MHz. The radio level is relative to the receiver’s full scale (dBFS). Gateway RSSI is measured in dBm. Application bytes remain encrypted.</p>
+    <a id="mode" href="?demo">Explore sample data</a>
+  </dialog>
+</body>
+</html>
