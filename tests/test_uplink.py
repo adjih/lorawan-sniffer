@@ -144,6 +144,20 @@ class Mirror(Case):
         self.assertTrue(wait(lambda: "gateway" in self.hub.packets[45][1]))
         self.assertEqual(len(self.hub.packets), 1)
 
+    def test_what_the_relay_shows_in_full_the_hub_shows_in_full(self):
+        self.source.everything = True
+        self.source.preamble = Mock(return_value=b"y" * 640)
+        other = public_packet(frame(id=46, dev_addr="01020304"), self.boards, True)
+        with self.source.changed:
+            self.source.sequence += 1
+            self.source.packets[46] = (self.source.sequence, other)
+            self.source.changed.notify_all()
+        self.relay()
+        self.assertTrue(wait(lambda: 46 in self.hub.packets))
+        self.assertEqual(self.hub.packets[46][1]["board"], {"name": "01020304", "dev_addr": "01020304"})
+        self.assertEqual(self.hub.packets[46][1]["payload"], "aabbccdd")
+        self.assertEqual(self.hub.preamble(46, 1.0, 7, 125000), b"y" * 640)   # no longer for rostered packets only
+
     def test_many_packets_cross_in_several_events(self):
         for pid in range(700):
             self.packet(id=pid)

@@ -26,6 +26,7 @@ WINDOW = 300
 ROW = struct.Struct("<d512s")
 RADIO_FIELDS = ("id", "time", "freq", "bw", "sf", "cr", "airtime", "snr", "rssi_dbfs", "direction", "status", "mtype")
 MAC_FIELDS = ("fcnt", "fport", "adr", "ack", "dev_nonce", "frm_payload")
+OPEN_MAC_FIELDS = ("join_eui",)
 
 
 def boards_from(entries):
@@ -47,8 +48,11 @@ def boards_from(entries):
     return lookup
 
 
-def public_packet(packet, boards):
-    """No unfiltered dictionaries, device identifiers or arbitrary upstream errors cross the boundary."""
+def public_packet(packet, boards, everything=False):
+    """No unfiltered dictionaries, device identifiers or arbitrary upstream errors cross the boundary.
+
+    With everything (--show-all) the identifiers, frame fields, bytes and preamble of every packet do cross,
+    those of devices outside the roster included. The fields are still chosen here, one by one."""
     item = {key: packet[key] for key in RADIO_FIELDS if key in packet}
     if packet.get("payload"):
         item["size"] = len(packet["payload"]) // 2
@@ -57,11 +61,19 @@ def public_packet(packet, boards):
         best = max(reports, key=lambda g: g["snr"])
         item["gateway"] = {key: best[key] for key in ("rssi", "snr", "match")}
     identity = packet.get("dev_eui") or packet.get("dev_addr")
+    mac = packet.get("lorawan") or {}
     if identity and identity.lower() in boards and packet["status"] in ("ok", "no_crc"):
         item["board"] = boards[identity.lower()]
-        mac = packet.get("lorawan") or {}
         item["mac"] = {key: mac[key] for key in MAC_FIELDS if key in mac}
         item["signal"] = bool(packet.get("signal"))
+    if everything:
+        if identity and "board" not in item:
+            # A device outside the roster goes by its own identifier.
+            item["board"] = {"name": identity.upper(), "dev_eui" if packet.get("dev_eui") else "dev_addr": identity.upper()}
+        item["mac"] = {key: mac[key] for key in MAC_FIELDS + OPEN_MAC_FIELDS if key in mac}
+        item["signal"] = bool(packet.get("signal"))
+        if packet.get("payload"):
+            item["payload"] = packet["payload"]
     return item
 
 
@@ -71,8 +83,8 @@ def event(data):
 
 
 class Monitor:
-    def __init__(self, base, boards):
-        self.base, self.boards = base.rstrip("/"), boards
+    def __init__(self, base, boards, everything=False):
+        self.base, self.boards, self.everything = base.rstrip("/"), boards, everything
         self.changed = threading.Condition()
         self.rows = collections.deque(maxlen=WINDOW * 10 + 2)
         self.packets = {}
@@ -87,7 +99,7 @@ class Monitor:
         return urllib.request.urlopen(self.base + path, timeout=timeout)
 
     # The hub mode replaces these two: there the time and the roster are the relay's.
-    configured = property(lambda self: bool(self.boards))
+    configured = property(lambda self: bool(self.boards) or self.everything)
 
     def clock(self):
         return time.time()
@@ -128,7 +140,7 @@ class Monitor:
             try:
                 for line in response:
                     if line.strip():
-                        item = public_packet(json.loads(line), self.boards)
+                        item = public_packet(json.loads(line), self.boards, self.everything)
                         with self.changed:
                             self.sequence += 1
                             self.packets[item["id"]] = (self.sequence, item)
@@ -261,6 +273,9 @@ def main():
     parser.add_argument("--sniffer", default="http://127.0.0.1:8868")
     parser.add_argument("--port", type=int, default=8869)
     parser.add_argument("--boards", type=Path, help="Local JSON roster of course boards")
+    parser.add_argument("--show-all", action="store_true",
+                        help="No filtering: every viewer sees the identifiers, frame bytes and preamble of every "
+                             "packet, other people's devices included")
     parser.add_argument("--uplink", metavar="HOST:PORT", help="Relay mode: also send the public feed to a hub")
     parser.add_argument("--uplink-cert", type=Path, help="Relay's client certificate, PEM")
     parser.add_argument("--uplink-key", type=Path, help="Its private key, PEM")
@@ -270,13 +285,15 @@ def main():
     args = parser.parse_args()
     relay, make = None, handler
     if args.ingest is not None:
-        if args.uplink or args.boards:
-            parser.error("--ingest takes neither --uplink nor --boards: the roster stays with the relay")
+        if args.uplink or args.boards or args.show_all:
+            parser.error("--ingest takes no --uplink, --boards or --show-all: the relay decides what is shown")
         from webui import uplink
         monitor, make = uplink.HubMonitor(args.ingest), uplink.hub_handler
     else:
         boards = boards_from(json.loads(args.boards.read_text())) if args.boards else {}
-        monitor = Monitor(args.sniffer, boards)
+        monitor = Monitor(args.sniffer, boards, args.show_all)
+        if args.show_all:
+            logging.warning("--show-all: identifiers and frames of every device are shown to every viewer")
         if args.uplink:
             from webui import uplink
             try:

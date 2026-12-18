@@ -262,6 +262,7 @@ function details(p) {
   const mac = p.mac;
   if (mac?.fcnt!=null) field("Frame counter", mac.fcnt+(mac.fport!=null?" · Port "+mac.fport:""));
   if (mac?.dev_nonce!=null) field("DevNonce",mac.dev_nonce);
+  if (mac?.join_eui) field("JoinEUI",esc(mac.join_eui.toUpperCase()));
   if (mac?.adr!=null) field("MAC flags","ADR "+(mac.adr?"on":"off")+" · ACK "+(mac.ack?"yes":"no"));
   if (p.board) {
     const join = category(p)==="join";
@@ -274,6 +275,10 @@ function details(p) {
   if (gw) field("Gateway SNR", gw.snr.toFixed(1)+" dB");
   const air = p.status==="undecoded" ? "To header" : "Airtime";
   const open = el.querySelector("details")?.open && el.dataset.pid===String(p.id);
+  const openFrame = el.querySelector("details.frame")?.open && el.dataset.pid===String(p.id);
+  // Whole frames come only from a bridge started with --show-all. Text is shown when the bytes read as text.
+  const bytes = p.payload ? p.payload.match(/../g).map(h=>parseInt(h,16)) : [];
+  const text = bytes.filter(c=>c>=32 && c<127).length>=bytes.length*.8 ? String.fromCharCode(...bytes.map(c=>c>=32 && c<127?c:183)) : "";
   el.dataset.pid=p.id;
   el.innerHTML='<div class="packet-title"><b>'+esc(nameOf(p))+'</b>'+typeLabel(p,true)+'<time>'+clock(p.time,true)+'</time></div>'+
     (p.signal?'<div class="caption"><span>LoRa preamble</span><span>SF'+p.sf+" · "+(12000*2**p.sf/p.bw).toFixed(1)+' ms</span></div><canvas id="chirps" aria-label="Preamble chirps"></canvas>':"")+
@@ -281,7 +286,9 @@ function details(p) {
     '<small> dB</small></dd></div><div><dt>Frame size</dt><dd>'+(p.size!=null?p.size+'<small> B</small>':"—")+'</dd></div></dl>'+
     '<dl class="fields">'+fields.join("")+'</dl>'+
     (mac?.frm_payload ? '<details '+(open?"open":"")+'><summary>Encrypted payload · '+mac.frm_payload.length/2+
-    ' bytes</summary><code>'+esc(mac.frm_payload.toUpperCase().match(/../g).join(" "))+'</code></details>' : "");
+    ' bytes</summary><code>'+esc(mac.frm_payload.toUpperCase().match(/../g).join(" "))+'</code></details>' : "")+
+    (p.payload ? '<details class="frame" '+(openFrame?"open":"")+'><summary>Frame bytes · '+bytes.length+
+    ' bytes</summary><code>'+esc(p.payload.toUpperCase().match(/../g).join(" "))+'</code>'+(text?'<code>'+esc(text)+'</code>':"")+'</details>' : "");
   if (p.signal) {
     if (samples?.id===p.id) plotChirps(p,samples.bytes);
     else chirps(p);

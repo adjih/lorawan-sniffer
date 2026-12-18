@@ -42,6 +42,18 @@ The bridge reads one shared waterfall and one packet stream with matched gateway
 
 The listener is loopback-only and has no built-in authentication. For classroom access put an authenticated HTTPS proxy in front of **8869**, disable proxy stream buffering and keep the sniffer API private.
 
+## Showing everything
+
+By default only rostered boards have an identity, frame details and a preamble view. `--show-all` switches that filtering off:
+
+```sh
+python3 -m webui.server --show-all
+```
+
+Every device then appears under its own DevAddr or DevEUI unless the roster names it. Every packet shows its frame fields and its whole frame as bytes, and as text when it reads as text. Every packet with a recorded signal has a preamble view, damaged and undecoded ones included. LoRaWAN payloads stay encrypted as they are on the air.
+
+**This shows other people's devices to every viewer.** With `--uplink` their identifiers also leave the machine and are held by the hub. The option is given to the bridge or the relay; the hub shows what it receives and refuses the option.
+
 ## Relay and hub (optional)
 
 For viewers who cannot reach the bridge's machine. Without the options below nothing changes: the bridge runs as described above.
