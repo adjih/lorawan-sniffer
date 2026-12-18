@@ -1,7 +1,7 @@
 # Architecture of the sniffer
 
-How it works inside, and why. Usage and the API are in the [README](../README.md); the web server planned on top of it is
-in [WEBSERVER.md](WEBSERVER.md).
+How it works inside, and why. Usage and the API are in the [README](../README.md). The web interface on top of it
+(`webui/`), and its optional relay and hub for viewers outside, are in [WEBSERVER.md](WEBSERVER.md).
 
 ## Overview
 
@@ -131,7 +131,7 @@ SF10 0.37 s, SF12 1.32 s.
 
 ## Things to know on site
 
-- A node (DevEUI `70B3D59BA000BBB9`) floods 868.1 MHz with SF9 join requests, about 2.7 per second, occupying the channel
+- At the first site, an unknown node floods 868.1 MHz with SF9 join requests, about 2.7 per second, occupying the channel
   about half the time. The gateway hears it, this dongle does not. Packets sent at SF9 on that channel may be lost at the
   gateway.
 - Being heard by the gateway does not mean being heard by the dongle. Test each node.

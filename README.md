@@ -1,29 +1,171 @@
 # LoRaWAN sniffer
 
-Receive-only LoRaWAN monitor for an RTL-SDR. Listens to the 8 usual EU868 uplink channels
-(867.1-868.5 MHz, 125 kHz) at once, SF7-SF12, uplink and downlink polarity.
+Receive-only LoRaWAN monitor for an RTL-SDR dongle, with a live web page. It listens to the 8 usual EU868 uplink
+channels (867.1-868.5 MHz, 125 kHz) at once, SF7-SF12, uplink and downlink polarity.
+
+![The live page: waterfall and decoded packets](docs/screenshots/lab-live.png)
 
 - `engine/` - C++ DSP (`lora-engine`): samples in, one JSON object per packet out
 - `sniffer/` - Python server (standard library only): runs the engine, stores to SQLite, serves the API
-- `tests/` - independent LoRa modulator, engine and server tests, sensitivity bench
+- `webui/` - the live page, and its optional relay and hub (standard library only); see [its README](webui/README.md)
+- `tests/` - independent LoRa modulator, engine, server and web interface tests, sensitivity bench
 - `examples/follow.py` - follows everything live and resumes after interruptions; a starting point for clients
 
-Further reading: [how it works and why](docs/ARCHITECTURE.md), [brief for the planned web server](docs/WEBSERVER.md).
+Further reading: [how the sniffer works and why](docs/ARCHITECTURE.md), [design of the web interface](docs/WEBSERVER.md).
 
 ## Setup
 
-Needs g++ with C++20, make, Python 3.10 or later, and the `rtl-sdr` package (for `librtlsdr.so.2` and the device permissions;
-no `-dev` package). The kernel's TV driver `dvb_usb_rtl28xxu` must not claim the dongle. If opening the device is refused
-although the package is installed, replug the dongle.
-
-## Run
+On the machine with the dongle: g++ with C++20, make, Python 3.10 or later, and the `rtl-sdr` package (for
+`librtlsdr.so.2` and the device permissions; no `-dev` package). The kernel's TV driver `dvb_usb_rtl28xxu` must not claim
+the dongle. If opening the device is refused although the package is installed, replug the dongle.
 
     make
+
+Nothing else is needed to run it: no Python package, no web framework, no JavaScript build.
+
+## Use cases
+
+Pick the smallest one that reaches your viewers. Each case is the one before with one more piece.
+
+| | You want | Runs | Who can watch |
+|---|---|---|---|
+| [1](#1-the-sniffer-alone) | packets and signals for your own programs | sniffer | programs on the machine |
+| [2](#2-a-live-page-on-the-machine) | the live page, for yourself | sniffer + bridge | you, on the machine or through SSH |
+| [3](#3-viewers-on-your-own-network) | the live page for people who can reach the machine | sniffer + bridge + your HTTPS proxy | your network |
+| [4](#4-viewers-anywhere-relay-and-hub) | the live page for people anywhere, although nothing can connect to the machine | sniffer + relay, then hub + your two proxies on an outside server | anyone with a login |
+
+In the diagrams, arrows show where the data goes.
+
+### 1. The sniffer alone
+
+![Case 1: dongle, sniffer, your programs](docs/diagrams/case1-sniffer.svg)
+
     python3 -m sniffer.server            # API on 127.0.0.1:8868, keeps 7 days in data/packets.db
     python3 -m sniffer.server --help     # gain, channels, retention, listen address...
+    curl -N localhost:8868/packets/stream
 
-`lorawan-sniffer.service` is a ready-made systemd user unit (not installed; add `--ttn-gateway` to its command to compare with a
-gateway). The API has no authentication.
+Everything the sniffer knows is in its [API](#api). `lorawan-sniffer.service` is a ready-made systemd user unit (not
+installed). With `--ttn-gateway` the sniffer also [compares itself with a gateway](#comparing-with-a-gateway-optional).
+
+**The API has no authentication and accepts changes.** Keep it on 127.0.0.1; viewers get the page of the next cases instead.
+
+### 2. A live page on the machine
+
+![Case 2: the bridge serves a page on the same machine](docs/diagrams/case2-local-page.svg)
+
+With the sniffer running:
+
+    python3 -m webui.server              # page on http://127.0.0.1:8869/
+
+The bridge reads the sniffer once, keeps the last five minutes, and serves the page. It listens on 127.0.0.1 only and has
+no login. From another computer, forward the port: `ssh -L 8869:127.0.0.1:8869 you@machine`, then open
+`http://127.0.0.1:8869/`. Add `?demo` to see sample traffic instead of the live band.
+
+Two options decide what the page shows, in this case and the following ones:
+
+| Option | Effect |
+|---|---|
+| none | all traffic is anonymous: traces and radio parameters, no identifiers, no frame content |
+| `--boards boards.json` | your own devices get a name, their frame details and a preamble view; the rest stays anonymous |
+| `--show-all` | every device is shown with its identifiers, frame bytes and preamble. **This shows other people's devices to every viewer** |
+
+The roster file is described in [webui/README.md](webui/README.md).
+
+### 3. Viewers on your own network
+
+![Case 3: an HTTPS proxy with a login in front of the bridge](docs/diagrams/case3-local-network.svg)
+
+The bridge stays as in case 2. In front of it you put an HTTPS proxy of your choice that asks for a login. It must
+
+- not buffer responses: the page reads one long response that carries 10 waterfall rows per second;
+- pass only port 8869, never the sniffer's 8868;
+- serve the page from the root of a host name: the page uses fixed paths, so a path prefix does not work.
+
+For example with [Caddy](https://caddyserver.com/), which can also obtain the certificate:
+
+    monitor.example.org {
+        basic_auth {
+            viewer <output of: caddy hash-password>
+        }
+        reverse_proxy 127.0.0.1:8869 {
+            flush_interval -1
+        }
+    }
+
+(`basicauth` before Caddy 2.8.) This was tried with Caddy 2.6 over plain HTTP: requests without the login were refused,
+and rows arrived every 0.1 s as without a proxy.
+
+### 4. Viewers anywhere: relay and hub
+
+For when the machine with the dongle cannot be reached from outside, as behind most firewalls. It needs a second
+machine with a public address. That one needs only Python and the `webui/` directory: no dongle, no `make`.
+
+![Case 4: relay beside the sniffer, hub on an outside server behind two proxies](docs/diagrams/case4-relay-hub.svg)
+
+**Beside the sniffer**, the bridge of case 2 with one more option. It still serves its local page, which shows exactly
+what is sent out:
+
+    python3 -m webui.server --uplink hub.example.org:8443 --uplink-cert relay.crt --uplink-key relay.key
+
+**On the outside server**, the hub. It reads no sniffer and takes no roster: it shows what the relay sends.
+
+    python3 -m webui.server --ingest 8871 --port 8869
+
+**The hub does no TLS and has no login. Both its ports listen on 127.0.0.1 and trust whatever reaches them.** Two
+proxies of your choice stand in front, and nothing else may reach those ports:
+
+| Proxy | Listens on | Passes to | It must |
+|---|---|---|---|
+| TLS proxy | a public port, 8443 here | `--ingest`, as plain TCP | **require a client certificate** signed by your own authority |
+| HTTPS proxy | port 443 | `--port`, as HTTP | ask for a login, and not buffer responses (as in case 3) |
+
+- **The TLS proxy** can be any that ends TLS for a plain TCP service and can demand a client certificate, such as
+  HAProxy or stunnel (neither was tried here). Allowing only the relay's address on that port in the firewall is a useful second barrier.
+- **The HTTPS proxy** is the one of case 3, on the outside server.
+- **The relay checks the hub's certificate** against the system's authorities, or against `--uplink-ca` if you made it
+  yourself. The name in `--uplink` must be a name in that certificate.
+
+The relay's certificate comes from a small authority of your own, made once:
+
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
+        -keyout uplink-ca.key -out uplink-ca.crt -subj "/CN=uplink authority"
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+        -keyout relay.key -out relay.csr -subj "/CN=relay"
+    openssl x509 -req -in relay.csr -CA uplink-ca.crt -CAkey uplink-ca.key -CAcreateserial -out relay.crt -days 365
+
+`uplink-ca.crt` goes to the TLS proxy as the authority it accepts. `relay.crt` and `relay.key` stay with the relay.
+`uplink-ca.key` is needed again only to make another certificate: keep it off both machines.
+
+What to expect:
+
+- **What leaves the machine** is what the local page shows, nothing more: reduced waterfall rows, the packets as the
+  options of case 2 present them, and the receiver's state. With `--show-all` that includes other people's identifiers.
+- **After a cut** the relay retries, more and more slowly up to every 30 s, and sends what the hub is missing, up to
+  five minutes. Meanwhile the hub keeps serving what it has and the page says that the receiver's site is disconnected.
+- **A lost hub never disturbs** the sniffer, the relay's own reading or its local page.
+- **Load on the outside server** is small: about 50 kbit/s per viewer and, as an estimate, 100 MB of memory for 20 viewers.
+
+#### Trying case 4 on one machine
+
+![The relay and the hub on one machine](docs/diagrams/try-relay-hub.svg)
+
+An uplink to 127.0.0.1 needs no certificate, which is meant for trying both halves before setting up the proxies:
+
+    python3 -m webui.server --ingest 8871 --port 8870        # hub: page on http://127.0.0.1:8870/
+    python3 -m webui.server --uplink 127.0.0.1:8871          # relay: page on http://127.0.0.1:8869/
+
+Both pages show the same thing. Stop the relay and the hub's page reports the disconnection; start it again and the gap
+is filled.
+
+### What was run
+
+| Case | |
+|---|---|
+| 1 and 2 | run on live traffic |
+| 3 | tried with the Caddy example above |
+| 4 | runs across the internet at one installation; the one-machine trial was run as written |
+
+The diagrams are drawn by `python3 docs/diagrams/draw.py`.
 
 ## API
 
@@ -131,7 +273,7 @@ A page served from elsewhere needs `--allow-origin http://that-host:port`.
 
 ## Comparing with a gateway (optional)
 
-    python3 -m sniffer.server --ttn-gateway iot-lab-saclay-gateway      # key in ~/.ttn-gw-key
+    python3 -m sniffer.server --ttn-gateway my-gateway-id               # key in ~/.ttn-gw-key
 
 Reads the gateway's uplinks from The Things Stack event stream (read-only; needs a gateway API key with the
 "view gateway traffic" right, and `--ttn-url` if the cluster is not eu1) and links each one to the sniffer's copy.
