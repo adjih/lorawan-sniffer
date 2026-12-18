@@ -1,4 +1,7 @@
-"""Local read-only bridge. Run with python3 -m webui.server behind the course proxy."""
+"""Local read-only bridge. Run with python3 -m webui.server behind the course proxy.
+
+Two optional modes serve viewers who cannot reach this machine (see uplink.py): --uplink also sends
+the public feed to a hub elsewhere, and --ingest is that hub. Without them nothing changes."""
 import argparse
 import collections
 import functools
@@ -83,6 +86,12 @@ class Monitor:
     def open(self, path, timeout=6):
         return urllib.request.urlopen(self.base + path, timeout=timeout)
 
+    # The hub mode replaces these two: there the time and the roster are the relay's.
+    configured = property(lambda self: bool(self.boards))
+
+    def clock(self):
+        return time.time()
+
     @functools.lru_cache(maxsize=32)
     def preamble(self, pid, stamp, sf, bw):
         # Share the FFT work when everyone follows the same transmission.
@@ -155,16 +164,16 @@ class Monitor:
     def stream(self):
         # Prioritize the live edge. Each client reads the same bounded buffers
         # at its own pace. Older rows are requested separately by timestamp.
-        last, revision, heartbeat = time.time() - 12, -1, 0
+        last, revision, heartbeat = self.clock() - 12, -1, 0
         while True:
             with self.changed:
                 self.changed.wait_for(lambda: self.sequence != revision or (self.rows and self.rows[-1][0] > last),
-                                      timeout=max(0, heartbeat - time.time()))
-                now = time.time()
+                                      timeout=max(0, heartbeat - self.clock()))
+                now = self.clock()
                 frames = []
                 if now >= heartbeat:
                     frames.append(event({"now": now, "low": self.low, "span": self.span, "decoder": self.decoder,
-                                         "configured": bool(self.boards), **self.health}))
+                                         "configured": self.configured, **self.health}))
                     heartbeat = now + 2
                 if self.rows and self.rows[-1][0] > last:
                     recent = itertools.takewhile(lambda r: r[0] > last, reversed(self.rows))
@@ -252,11 +261,34 @@ def main():
     parser.add_argument("--sniffer", default="http://127.0.0.1:8868")
     parser.add_argument("--port", type=int, default=8869)
     parser.add_argument("--boards", type=Path, help="Local JSON roster of course boards")
+    parser.add_argument("--uplink", metavar="HOST:PORT", help="Relay mode: also send the public feed to a hub")
+    parser.add_argument("--uplink-cert", type=Path, help="Relay's client certificate, PEM")
+    parser.add_argument("--uplink-key", type=Path, help="Its private key, PEM")
+    parser.add_argument("--uplink-ca", type=Path, help="Authority that signed the hub's certificate (default: system)")
+    parser.add_argument("--ingest", type=int, metavar="PORT",
+                        help="Hub mode: take the feed from a relay on this local port. No sniffer, no roster")
     args = parser.parse_args()
-    boards = boards_from(json.loads(args.boards.read_text())) if args.boards else {}
-    monitor = Monitor(args.sniffer, boards)
-    with ThreadingHTTPServer(("127.0.0.1", args.port), handler(monitor)) as server:
+    relay, make = None, handler
+    if args.ingest is not None:
+        if args.uplink or args.boards:
+            parser.error("--ingest takes neither --uplink nor --boards: the roster stays with the relay")
+        from webui import uplink
+        monitor, make = uplink.HubMonitor(args.ingest), uplink.hub_handler
+    else:
+        boards = boards_from(json.loads(args.boards.read_text())) if args.boards else {}
+        monitor = Monitor(args.sniffer, boards)
+        if args.uplink:
+            from webui import uplink
+            try:
+                relay = uplink.Relay(monitor, args.uplink, args.uplink_cert, args.uplink_key, args.uplink_ca)
+            except (ValueError, OSError) as error:
+                parser.error(str(error))
+        elif args.uplink_cert or args.uplink_key or args.uplink_ca:
+            parser.error("--uplink-cert, --uplink-key and --uplink-ca need --uplink")
+    with ThreadingHTTPServer(("127.0.0.1", args.port), make(monitor)) as server:
         monitor.start()
+        if relay:
+            relay.start()
         print(f"LoRa Lab on http://127.0.0.1:{server.server_port}/", flush=True)
         server.serve_forever()
 

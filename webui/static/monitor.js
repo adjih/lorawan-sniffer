@@ -122,10 +122,12 @@ function status() {
   const gateway = connection && statusInfo.gateway;
   $("radio").className = "health "+(live?"ok":"off");
   $("gateway").className = "health "+(gateway?"ok":gateway===null?"":"off");
-  $("radio").title = live?"Receiving spectrum":"Receiver unavailable";
+  const remote = connection && statusInfo.source === false;
+  $("radio").title = live?"Receiving spectrum":remote?"Receiver’s site disconnected":"Receiver unavailable";
   $("gateway").title = gateway?"Gateway feed connected":gateway===null?"No gateway configured":"Gateway feed offline";
   $("clock").innerHTML = (state.now?clock(state.now):"--:--:--")+" <small>UTC</small>";
   const notice = !connection ? "Connecting to the lab monitor…" :
+    remote ? "The receiver’s site is disconnected. Retrying…" :
     !live ? "Waiting for the sniffer’s waterfall…" : !statusInfo.decoder ? "Packet stream disconnected. Retrying…" : "";
   $("notice").hidden = !notice;
   $("notice").querySelector("span").textContent = notice;

@@ -41,3 +41,36 @@ A join request carries a DevEUI. Data frames carry the session DevAddr. Supply b
 The bridge reads one shared waterfall and one packet stream with matched gateway updates. It keeps five minutes in memory and sends the newest samples first over a streaming HTTP response. The TTN column reflects reports matching SDR packets. Gateway-only reports are omitted. Only rostered frames have a preamble view. Unrelated devices have no identifiers or payloads in the public feed.
 
 The listener is loopback-only and has no built-in authentication. For classroom access put an authenticated HTTPS proxy in front of **8869**, disable proxy stream buffering and keep the sniffer API private.
+
+## Relay and hub (optional)
+
+For viewers who cannot reach the bridge's machine. Without the options below nothing changes: the bridge runs as described above.
+
+```
+sniffer ──▶ relay ══ one outgoing TLS connection ══▶ TLS front ──▶ hub ◀── login proxy ◀── browsers
+            (this bridge, with --uplink)             (requires the relay's certificate)   (--ingest)
+```
+
+On the receiver's side, the ordinary bridge with one more option. It still serves its local page.
+
+```sh
+python3 -m webui.server --boards /path/to/boards.json \
+    --uplink hub.example.org:8443 --uplink-cert relay.crt --uplink-key relay.key
+```
+
+On the outside server, the hub. It reads no sniffer and holds no roster.
+
+```sh
+python3 -m webui.server --ingest 8871 --port 8869
+```
+
+The relay sends only what the page already shows: reduced radio rows, the public form of packets, and the receiver's state. It verifies the hub's certificate, against the system's authorities or `--uplink-ca`, and presents its own. After a cut it tries again, more and more slowly up to every 30 s, and sends what the hub is missing, up to five minutes. A lost hub never disturbs the relay's own reading or its local page.
+
+The hub serves the same page from what it receives. While the relay is away it keeps serving its last five minutes and the page says that the receiver's site is disconnected. A preamble view is fetched through the relay, which answers only for rostered packets.
+
+**The hub does no TLS and has no login.** Both its ports listen on 127.0.0.1 only, and it must stay behind two things:
+
+- a TLS relay on the uplink port that **requires the relay's client certificate** and passes plain bytes to `--ingest`. Anything that reaches that local port is trusted as the relay;
+- an HTTPS proxy with a login in front of `--port`, with response buffering off. The hub's log shows the `X-Forwarded-For` and `X-Remote-User` headers the proxy sets.
+
+Certificates are only optional for an uplink to 127.0.0.1, which is meant for trying both modes on one machine.
